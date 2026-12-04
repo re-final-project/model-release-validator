@@ -1,0 +1,63 @@
+x-service: &service
+  build: .
+  environment: &env
+    DATABASE_URL: postgresql+psycopg://validator:validator@postgres:5432/validator
+    REDIS_URL: redis://redis:6379/0
+    ARTIFACT_DIR: /srv/data
+    REVIEWER_TOKENS: '{"local-demo-secret":"reviewer-demo"}'
+  volumes:
+    - artifacts:/srv/data
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: validator
+      POSTGRES_PASSWORD: validator
+      POSTGRES_DB: validator
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U validator']
+      interval: 3s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    command: [redis-server, --appendonly, 'yes']
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      retries: 30
+  init:
+    <<: *service
+    command: sh -c 'alembic upgrade head && python -m app.artifacts'
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *service
+    ports: ['8000:8000']
+    depends_on:
+      init:
+        condition: service_completed_successfully
+  worker:
+    <<: *service
+    command: rq worker --url redis://redis:6379/0 evaluations
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+  dispatcher:
+    <<: *service
+    command: python -m app.jobs
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+volumes:
+  artifacts:
+  postgres:
+  redis:

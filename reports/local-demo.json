@@ -1,0 +1,125 @@
+{
+  "id": "4db8f109-00f0-4fa3-9ecd-863e58228029",
+  "status": "passed",
+  "snapshot": {
+    "baseline_id": "ridge-v1",
+    "candidate_id": "xgboost-v1",
+    "dataset_id": "validation-v1",
+    "baseline_hash": "e580e0696bf570b390dc91627fc163e2b6e9a4767b0eb1106c10d21c9ce4eb9b",
+    "candidate_hash": "5883a1de2bfaab0fa68116f45c77a1e4f505ab308a33e926c5f0c937bd4ceac5",
+    "data_hash": "7b6aac3b9fc8f3d35ece7433d65ad3447706ed72e19995ddc744c6cc09af7189",
+    "data_rows": 480,
+    "policy": {
+      "age_bins": [
+        [
+          18,
+          40
+        ],
+        [
+          40,
+          60
+        ],
+        [
+          60,
+          90
+        ]
+      ],
+      "min_samples": 20,
+      "overall_tolerance": 0.0,
+      "group_tolerance": 0.5
+    }
+  },
+  "result": {
+    "passed": true,
+    "blocking_reasons": [],
+    "checks": [
+      {
+        "name": "overall_mae",
+        "passed": true,
+        "baseline": 5.90356365264186,
+        "candidate": 1.7750747322944835
+      },
+      {
+        "name": "sample_count:18-40",
+        "passed": true,
+        "count": 42
+      },
+      {
+        "name": "group_mae:18-40",
+        "passed": true,
+        "baseline": 7.024197129264455,
+        "candidate": 1.624048121709529
+      },
+      {
+        "name": "sample_count:40-60",
+        "passed": true,
+        "count": 284
+      },
+      {
+        "name": "group_mae:40-60",
+        "passed": true,
+        "baseline": 4.395928944210492,
+        "candidate": 1.5285790655800138
+      },
+      {
+        "name": "sample_count:60-90",
+        "passed": true,
+        "count": 154
+      },
+      {
+        "name": "group_mae:60-90",
+        "passed": true,
+        "baseline": 8.378249699241595,
+        "candidate": 2.2708402322391423
+      },
+      {
+        "name": "age_coverage",
+        "passed": true
+      }
+    ],
+    "groups": [
+      {
+        "lower": 18,
+        "upper": 40,
+        "count": 42,
+        "baseline_mae": 7.024197129264455,
+        "candidate_mae": 1.624048121709529
+      },
+      {
+        "lower": 40,
+        "upper": 60,
+        "count": 284,
+        "baseline_mae": 4.395928944210492,
+        "candidate_mae": 1.5285790655800138
+      },
+      {
+        "lower": 60,
+        "upper": 90,
+        "count": 154,
+        "baseline_mae": 8.378249699241595,
+        "candidate_mae": 2.2708402322391423
+      }
+    ],
+    "count": 480,
+    "baseline_mae": 5.90356365264186,
+    "candidate_mae": 1.7750747322944835
+  },
+  "created_at": "2026-12-04T00:35:41.934343",
+  "approval_http": 200,
+  "final_status": "approved",
+  "history": [
+    {
+      "id": "8f45fafb-2dd6-4caf-b80f-12f1c0b12a8a",
+      "action": "approve",
+      "reviewer": "reviewer-demo",
+      "reason": "Measured model comparison",
+      "created_at": "2026-12-04T00:35:45.330325",
+      "audit": {
+        "evaluation_id": "4db8f109-00f0-4fa3-9ecd-863e58228029",
+        "action": "approve",
+        "reviewer": "reviewer-demo",
+        "reason": "Measured model comparison"
+      }
+    }
+  ]
+}
