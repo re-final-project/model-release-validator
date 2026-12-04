@@ -37,7 +37,7 @@ def generate():
         model.fit(xt, yt)
         path = ROOT / (name + '.pkl')
         path.write_bytes(pickle.dumps(model))
-        manifest['models'][name] = {'file': path.name, 'digest': digest(path), 'kind': name.split('-')[0]}
+        manifest['models'][name] = {'file': path.name, 'digest': digest(path), 'kind': name.split('-')[0], 'family': 'brain-age'}
     path = ROOT / 'validation-v1.npz'
     manifest['datasets']['validation-v1'] = {'file': path.name, 'digest': digest(path), 'rows': len(yv)}
     (ROOT / 'manifest.json').write_text(json.dumps(manifest, indent=2))

@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import secrets
@@ -10,8 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from .db import Session
-from .models import Model, Dataset, Evaluation, Outbox, Decision, Audit
-from . import artifacts, jobs
+from .models import Model, Dataset, Evaluation, Outbox, Decision, Audit, ActiveModel, ModelChange
+from . import artifacts, jobs, deployments
+from .idempotency import request_fingerprint
 
 app = FastAPI(title='Model Release Validator', version='1.0.0')
 bearer = HTTPBearer(auto_error=False)
@@ -40,6 +40,15 @@ class Verdict(Strict):
     action: Literal['approve', 'reject']
     reason: str = Field(min_length=1, max_length=1000)
 
+class ModelChangeRequest(Strict):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    expected_active_version: str = Field(min_length=1, max_length=80)
+    expected_revision: int = Field(ge=1, description='Revision returned by active-model GET; prevents stale requests after rollback')
+    reason: str = Field(min_length=1, max_length=1000)
+
+class ActivationRequest(ModelChangeRequest):
+    evaluation_id: str = Field(min_length=1, max_length=36)
+
 def policy():
     value = dict(age_bins=json.loads(os.getenv('AGE_BINS', '[[18,40],[40,60],[60,90]]')), min_samples=int(os.getenv('MIN_SAMPLES', '20')), overall_tolerance=float(os.getenv('OVERALL_TOLERANCE', '0')), group_tolerance=float(os.getenv('GROUP_TOLERANCE', '0.5')))
     bins = value['age_bins']
@@ -60,10 +69,11 @@ def register_model(body: Registration):
     artifacts.verified(entry)
     with Session.begin() as db:
         row = db.get(Model, body.version)
-        if row and row.digest != entry['digest']:
+        family = entry.get('family', 'brain-age')
+        if row and (row.digest != entry['digest'] or row.family != family):
             raise HTTPException(409, 'immutable version already registered')
         if not row:
-            db.add(Model(id=body.version, digest=entry['digest'], kind=entry['kind']))
+            db.add(Model(id=body.version, digest=entry['digest'], kind=entry['kind'], family=family))
     return {'id': body.version}
 
 @app.post('/datasets', status_code=201)
@@ -85,7 +95,7 @@ def request_evaluation(body: Request, idempotency_key: str = Header(min_length=1
     payload = body.model_dump()
     if body.baseline_id == body.candidate_id:
         raise HTTPException(422, 'different model versions required')
-    fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    fingerprint = request_fingerprint(payload)
     def existing(db):
         row = db.scalar(select(Evaluation).where(Evaluation.key == idempotency_key))
         if row and row.fingerprint != fingerprint:
@@ -99,8 +109,10 @@ def request_evaluation(body: Request, idempotency_key: str = Header(min_length=1
             b, c, d = db.get(Model, body.baseline_id), db.get(Model, body.candidate_id), db.get(Dataset, body.dataset_id)
             if not all((b, c, d)):
                 raise HTTPException(404, 'register models and dataset first')
+            if b.family != c.family:
+                raise HTTPException(422, 'baseline and candidate must belong to the same model family')
             ident = str(uuid.uuid4())
-            snapshot = dict(**payload, baseline_hash=b.digest, candidate_hash=c.digest, data_hash=d.digest, data_rows=d.rows, policy=policy())
+            snapshot = dict(**payload, family=b.family, baseline_hash=b.digest, candidate_hash=c.digest, data_hash=d.digest, data_rows=d.rows, policy=policy())
             db.add(Evaluation(id=ident, key=idempotency_key, fingerprint=fingerprint, **payload, snapshot=snapshot, status='queued'))
             db.flush()
             db.add(Outbox(evaluation_id=ident))
@@ -142,3 +154,35 @@ def history(ident: str):
     with Session() as db:
         rows = db.execute(select(Decision, Audit).join(Audit, Audit.decision_id == Decision.id).where(Decision.evaluation_id == ident)).all()
         return [dict(id=d.id, action=d.action, reviewer=d.reviewer, reason=d.reason, created_at=d.created_at, audit=a.event) for d, a in rows]
+
+@app.get('/deployments/{family}/{environment}', tags=['Active models'])
+def get_active_model(family: str, environment: str):
+    with Session() as db:
+        state = db.get(ActiveModel, (family, environment))
+        if state is None:
+            raise HTTPException(404, 'model family/environment is not initialized')
+        return deployments.active_result(state)
+
+@app.post('/deployments/{family}/{environment}/activate', tags=['Active models'])
+def activate_model(family: str, environment: str, body: ActivationRequest,
+                   idempotency_key: str = Header(min_length=1, max_length=200),
+                   identity: str = Depends(reviewer)):
+    return deployments.change(Session, family=family, environment=environment,
+                              action='activate', body=body.model_dump(), key=idempotency_key, actor=identity)
+
+@app.post('/deployments/{family}/{environment}/rollback', tags=['Active models'])
+def rollback_model(family: str, environment: str, body: ModelChangeRequest,
+                   idempotency_key: str = Header(min_length=1, max_length=200),
+                   identity: str = Depends(reviewer)):
+    return deployments.change(Session, family=family, environment=environment,
+                              action='rollback', body=body.model_dump(), key=idempotency_key, actor=identity)
+
+@app.get('/deployments/{family}/{environment}/history', tags=['Active models'])
+def model_change_history(family: str, environment: str):
+    with Session() as db:
+        if db.get(ActiveModel, (family, environment)) is None:
+            raise HTTPException(404, 'model family/environment is not initialized')
+        rows = db.scalars(select(ModelChange).where(
+            ModelChange.family == family, ModelChange.environment == environment,
+        ).order_by(ModelChange.revision))
+        return [deployments.change_result(row) for row in rows]

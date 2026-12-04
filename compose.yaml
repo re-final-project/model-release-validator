@@ -31,7 +31,7 @@ services:
       retries: 30
   init:
     <<: *service
-    command: sh -c 'alembic upgrade head && python -m app.artifacts'
+    command: sh -c 'alembic upgrade head && python -m app.bootstrap'
     depends_on:
       postgres:
         condition: service_healthy

@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import create_engine, select, func
 from sqlalchemy.orm import sessionmaker
 from app.db import Base
-from app import main, jobs, models
+from app import main, jobs, models, deployments
 from fastapi.testclient import TestClient
 import numpy as np
 
@@ -46,5 +46,46 @@ def test_postgres_duplicate_workers_and_decisions(monkeypatch):
         with factory() as db:
             assert db.scalar(select(func.count()).select_from(models.Decision)) == 1
             assert db.scalar(select(func.count()).select_from(models.Audit)) == 1
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+@pytest.mark.skipif(not os.getenv('TEST_POSTGRES_URL'), reason='TEST_POSTGRES_URL not configured')
+def test_postgres_activation_replay_and_concurrent_rollback(monkeypatch):
+    engine = create_engine(os.environ['TEST_POSTGRES_URL'])
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(engine,expire_on_commit=False)
+    monkeypatch.setattr(main,'Session',factory)
+    monkeypatch.setenv('REVIEWER_TOKENS','{"test-secret":"alice"}')
+    with factory.begin() as db:
+        db.add_all([models.Model(id=v,digest=v*64,kind='ridge' if v=='b' else 'xgboost') for v in ('b','c','n')])
+        db.add(models.Dataset(id='d',digest='d'*64,rows=6))
+        db.flush()
+        for ident,baseline,candidate in [('e1','b','c'),('e2','c','n')]:
+            db.add(models.Evaluation(id=ident,key=ident,fingerprint='f'*64,baseline_id=baseline,candidate_id=candidate,dataset_id='d',snapshot={'family':'brain-age'},result={'passed':True},status='approved'))
+            db.flush()
+            db.add(models.Decision(id='decision-'+ident,evaluation_id=ident,action='approve',reviewer='alice',reason='fixed PostgreSQL test fixture'))
+    deployments.initialize(factory,version='b')
+    path='/deployments/brain-age/demo'
+    auth={'Authorization':'Bearer test-secret'}
+    with TestClient(main.app) as client:
+        def activate():
+            return client.post(path+'/activate',json=dict(evaluation_id='e1',expected_active_version='b',expected_revision=1,reason='fixture activation'),headers={**auth,'Idempotency-Key':'same-key'})
+        with ThreadPoolExecutor(2) as pool:
+            results=list(pool.map(lambda _:activate(),range(2)))
+        assert [r.status_code for r in results] == [200,200]
+        assert results[0].json() == results[1].json()
+        def change(action):
+            body=dict(expected_active_version='c',expected_revision=2,reason='concurrent fixture change')
+            if action=='activate':
+                body['evaluation_id']='e2'
+            return client.post(path+'/'+action,json=body,headers={**auth,'Idempotency-Key':action})
+        with ThreadPoolExecutor(2) as pool:
+            results=list(pool.map(change,['activate','rollback']))
+        assert sorted(r.status_code for r in results) == [200,409]
+        history=client.get(path+'/history').json()
+        state=client.get(path).json()
+        assert len(history)==3 and state['revision']==3
+        assert state['active_version']==history[-1]['to_version']
     Base.metadata.drop_all(engine)
     engine.dispose()
